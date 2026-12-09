@@ -26,6 +26,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, statSync, unlinkSync, utimesSync } from 'node:fs'
 import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isInvisibleOrSeparator } from '../util/invisible-chars'
 
 const REF_PREFIX = 'attachment:'
 /** The audio a clip may be: what the engines that hear audio decode (llama.cpp reads WAV and MP3; the page records
@@ -89,7 +90,7 @@ export function downloadFileName(name: string, id: string): string {
   const ext = id.slice(id.lastIndexOf('.') + 1)
   let base = name.slice(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1)
   // A lone surrogate is unsafe too: encodeURIComponent (Content-Disposition) throws on one.
-  const unsafe = (ch: string) => ch < ' ' || ch === '\u007f' || '"*:<>?|'.includes(ch) || /[\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u.test(ch)
+  const unsafe = (ch: string) => ch < ' ' || ch === '\u007f' || '"*:<>?|'.includes(ch) || isInvisibleOrSeparator(ch)
   base = Array.from(base, (ch) => (unsafe(ch) ? '_' : ch)).join('').replace(/[.\s]+$/, '')
   if (base.toLowerCase().endsWith(`.${ext}`)) base = base.slice(0, -(ext.length + 1))
   // Cut by whole characters, never inside a surrogate pair (an emoji cut in half is a lone surrogate).
@@ -147,6 +148,13 @@ type ContentPart = { type?: unknown; image_url?: { url?: unknown }; input_audio?
 export class AttachmentStore {
   /** Null for an in-memory database, whose images stay inline (nothing on disk to outlive it). */
   private readonly folder: string | null
+
+  /** Sizes size() has read, by id. Never stale while the file is there: an id is the SHA-256 of the file's bytes, and
+   *  both writes (save, saveFile) name it so, so its size cannot change under the same id. Only collectGarbage deletes
+   *  a file here, and forgets its size as it does. A file deleted by something else (by hand, say) keeps a size it no
+   *  longer has until a restart: the chat's files then count for more than they are, so it keeps fewer, never more. One
+   *  number per file sized, which is bounded by the files on disk. */
+  private readonly sizes = new Map<string, number>()
 
   // db.ts's IN_MEMORY_DATA_DIR, spelled out: db.ts imports this module.
   constructor(dataDir: string) {
@@ -287,12 +295,18 @@ export class AttachmentStore {
     return part
   }
 
-  /** The size in bytes of the file behind `id`, or null when there is none. */
+  /** The size in bytes of the file behind `id`, or null when there is none. Read from disk once, then remembered
+   *  (`sizes`): a chat counting its files on each run_python run (sandbox/run-python.ts chatFilesBytes) would otherwise
+   *  stat every one of them each time, synchronously, about 127 ms for 2,000 files on a laptop. */
   size(id: string): number | null {
+    const known = this.sizes.get(id)
+    if (known !== undefined) return known
     const file = this.file(id)
     if (!file) return null
     try {
-      return statSync(file.path).size
+      const size = statSync(file.path).size
+      this.sizes.set(id, size)
+      return size
     } catch {
       return null
     }
@@ -318,7 +332,10 @@ export class AttachmentStore {
     let deleted = 0
     for (const name of names) {
       const collectable = name.endsWith(TEMP_SUFFIX) || (ID_PATTERN.test(name) && !referenced.has(name))
-      if (collectable && this.removeIfOlder(join(this.folder, name), cutoff)) deleted++
+      if (collectable && this.removeIfOlder(join(this.folder, name), cutoff)) {
+        this.sizes.delete(name)
+        deleted++
+      }
     }
     return deleted
   }

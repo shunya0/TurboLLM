@@ -23,7 +23,84 @@ published version on npm has a matching `vX.Y.Z` tag in git.
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+
+- **The External Chat API sends a tool call's public fields only**: `id`, `name`, `args`, `result` and `error`, on
+  `include=tool_calls` and on a run's `tool_call` events (with their `status`). Fields the daemon keeps for itself, such
+  as `run_python`'s stored-file references or Code's diffs, no longer go out; the OpenAPI document now lists exactly
+  these fields. No API chat could hold those fields, so no client received them. A field added to a tool call later
+  stays internal until it is made public on purpose.
+
+### Fixed
+
+- **Hidden characters in a tool call to approve are shown and warned about.** A right-to-left override, a zero-width
+  space or another invisible or control character in `run_python`'s code, another tool's details or a routine's
+  blocked call is marked where it sits (`⟨U+202E⟩`), with a warning above it: such characters can make code look
+  different from what runs, and the code is drawn in the order it runs, not the order an override fakes. Emoji like
+  👩‍💻, words in Hindi, Persian and other scripts that write with joiners, and the England, Scotland and Wales flags
+  are not warned about: their invisible characters are part of what shows. Copying the code still copies it exactly.
+  Long lines of code wrap instead of running off the side, `run_code`'s JavaScript is shown whole as `run_python`'s
+  is rather than its first 80 characters, and a routine's blocked call shows its whole arguments rather than the
+  first 240 characters.
+- **This computer's folders are no longer shown in what `run_python` prints.** The sandbox runs from under your home
+  folder, so a Python traceback or stray print could show your account name; those folders now appear as `<sandbox>`,
+  `<turbollm>` and `~`, in its output, its errors and the text files quoted back to the model. Files a run saves are
+  never changed. This covers what the code prints by accident, not code set on finding the name: the sandbox has no
+  network, so what it prints reaches only your model and you.
+- **A routine whose model calls `run_python` is told at once that it cannot run there**, and goes on, instead of
+  stopping to wait for an approval that still would not have run it.
+- **A `run_python` run that saves no files no longer reads the size of every file in the chat**, and a file's size is
+  read from disk once, so long chats with many files do not slow every run.
+
+## [1.16.1] - 2026-12-05
+
+Qwen4 and Gemma's per-layer embedding tables, thinking levels that follow each model, and Draft and Load mode working
+on current llama.cpp builds.
+
+### Added
+
+- **Thinking levels follow each model.** The thinking slider shows the levels the loaded model's own chat template
+  accepts and starts on that model's default: Qwen4 offers Off / Low / High / xhigh and starts on High, while
+  Qwen3.8 keeps Off / Low / Medium / xhigh. Your saved choice is never changed: Medium picked on Qwen3.8 is sent as
+  High on Qwen4 and is still Medium when you switch back. The same fitting applies to the API (`reasoning_effort`,
+  top-level or in `chat_template_kwargs`), Code sessions and Turbo Link. A model on this machine whose template lists
+  no levels (gpt-oss, for one) keeps the thinking control and sending as before.
+- **Per-layer embeddings** setting (*Model → Advanced*, on llama.cpp builds with `--lazy-mode`, for models that carry
+  a per-layer embedding table such as Qwen4 and Gemma 4 E-series): **Disk** reads the table on demand, **RAM** keeps it
+  loaded, **Auto** lets the engine decide (disk for tables over 4 GiB). It matters only when memory-mapping is off.
+- **RAM warnings for per-layer embedding tables.** The model dialog says when a Load mode setting puts the table in
+  RAM: memory-mapping turned off while the table isn't read from disk, or `mmap+mlock`, which locks it. On an engine
+  without `--lazy-mode` it names an installed engine that has it for tables over 4 GiB.
+
+### Changed
+
+- **A model on a Turbo Link host running an older TurboLLM, or one whose template lists no levels,** shows the
+  thinking-budget slider in Chat. It used to show the local model's thinking control and send that model's level to
+  the remote one.
+
+### Fixed
+
+- **VRAM estimate for Qwen4, Gemma 4 E-series and Gemma 3n.** Their per-layer embedding table (10.7 GiB in
+  Qwen4-35B-A3B Q4_K_XL) was counted as GPU memory, though it never goes to the GPU, so the fit badge said "overflow"
+  and new profiles put more experts on the CPU than needed. On an RTX 5070 Ti, Qwen4's estimate is now 16.4 GB against
+  about 15.5 GB used (it was 20.7 GB).
+- **Qwen4 failed with a "medium" thinking level** ("Unexpected reasoning effort medium"), and with any level while
+  thinking was turned off by the budget slider. Levels are now read from each model's template and fitted before they
+  are sent.
+- **Draft speculative decoding failed to start on current llama.cpp.** b12986 and the TurboQuant fork exit on
+  `--spec-type draft`; TurboLLM now sends `draft-simple` where the engine asks for it.
+- **Load mode never showed its options on current llama.cpp builds.** The engine's option list is now read correctly,
+  and each engine is checked once after updating, so the choices appear without a manual Re-probe.
+- **The Android app could abort at launch.** The embedded daemon no longer uses regex syntax that the app's Node
+  runtime can't parse.
+
+### Discord
+
+- Qwen4 works properly: its thinking slider shows the levels it actually supports, and "medium" no longer errors.
+- Qwen4's and Gemma's big embedding tables no longer count as GPU memory, so TurboLLM fits more of the model on your
+  GPU.
+- New **Per-layer embeddings** setting to keep that table on disk or in RAM.
+- Draft speculative decoding and the Load mode setting work on the newest llama.cpp builds.
 
 ## [1.16.0] - 2026-11-29
 
